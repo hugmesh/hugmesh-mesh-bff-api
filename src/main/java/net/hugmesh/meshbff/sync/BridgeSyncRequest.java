@@ -1,6 +1,8 @@
 package net.hugmesh.meshbff.sync;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 
@@ -17,31 +19,36 @@ import java.util.Objects;
 public record BridgeSyncRequest(List<BridgeNode> nodes, List<BridgeRoom> rooms) {
 
     /**
-     * Copies both lists on the way in, so this record neither keeps a list its
-     * caller can still change nor hands a changeable one back from
-     * {@link #nodes()} / {@link #rooms()}.
-     *
-     * <p>A {@code null} LIST stays {@code null}. The bridge may leave either field
-     * out, {@link BridgeSyncController} builds {@code new BridgeSyncRequest(null, null)}
-     * for an empty body, and {@link BridgeSyncService#apply} already reads
-     * {@code null} as "no rows". A bare {@link List#copyOf} throws on {@code null},
-     * which would turn an omitted field into a failed request.
-     *
-     * <p>A {@code null} ROW is dropped. {@link List#copyOf} rejects null elements
-     * too, and throwing here would fail the whole push while its JSON is being
-     * decoded. The ingest contract is the opposite: a malformed row is skipped and
-     * the rest of the snapshot is applied ({@link BridgeSyncService}).
-     *
-     * <p>Keep the outer {@link List#copyOf}; it is not redundant with
-     * {@code toList()}. SpotBugs clears EI_EXPOSE_REP on the accessors only when it
-     * can see the field assigned from a call it knows returns an immutable
-     * collection, and {@code Stream.toList()} is not on that list (measured on
-     * spotbugs 4.9.8 with the hugmesh-build-config 0.5.0 filters: without the
-     * wrapper both accessors are reported again).
+     * Defensive, unmodifiable copy on the way in. A null LIST stays null (the
+     * service treats it as empty). A null ROW is dropped: the ingest contract is
+     * that a malformed row is skipped and the rest of the snapshot applied, and a
+     * null element would otherwise fail the whole push in {@code Flux.fromIterable}.
      */
     public BridgeSyncRequest {
-        nodes = nodes == null ? null : List.copyOf(nodes.stream().filter(Objects::nonNull).toList());
-        rooms = rooms == null ? null : List.copyOf(rooms.stream().filter(Objects::nonNull).toList());
+        nodes = nodes == null ? null : Collections.unmodifiableList(withoutNulls(nodes));
+        rooms = rooms == null ? null : Collections.unmodifiableList(withoutNulls(rooms));
+    }
+
+    private static <T> List<T> withoutNulls(List<T> rows) {
+        List<T> kept = new ArrayList<>(rows.size());
+        for (T row : rows) {
+            if (Objects.nonNull(row)) {
+                kept.add(row);
+            }
+        }
+        return kept;
+    }
+
+    /** Unmodifiable view; the record never hands out its backing list. */
+    @Override
+    public List<BridgeNode> nodes() {
+        return nodes == null ? null : Collections.unmodifiableList(nodes);
+    }
+
+    /** Unmodifiable view; the record never hands out its backing list. */
+    @Override
+    public List<BridgeRoom> rooms() {
+        return rooms == null ? null : Collections.unmodifiableList(rooms);
     }
 
     /** One node's telemetry snapshot, in the bridge's OWN field-name/casing. */
